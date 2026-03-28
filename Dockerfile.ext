@@ -1,0 +1,40 @@
+# ==============================================================================
+# Fable Chrome Extension Builder
+# ==============================================================================
+
+FROM node:18.16.1
+
+WORKDIR /app
+
+COPY workspace/package.json workspace/package.json
+COPY workspace/yarn.lock workspace/yarn.lock
+
+RUN node -e "const p=require('./workspace/package.json'); p.private=true; require('fs').writeFileSync('./workspace/package.json', JSON.stringify(p, null, 2));"
+
+COPY workspace/packages/ workspace/packages/
+
+WORKDIR /app/workspace
+RUN yarn install --frozen-lockfile || yarn install
+
+WORKDIR /app/workspace/packages/common
+RUN npx tsc -b
+
+WORKDIR /app/workspace/packages/ext-tour
+ENV REACT_APP_API_ENDPOINT=https://fable.otomates.io/api
+ENV REACT_APP_LOG_ENDPOINT=https://fable.otomates.io/api
+ENV REACT_APP_JOB_ENDPOINT=https://fable.otomates.io/jobs
+ENV REACT_APP_CLIENT_ENDPOINT=https://fable.otomates.io
+ENV REACT_APP_DATA_CDN=fable-assets-vps.s3.us-west-2.amazonaws.com
+ENV REACT_APP_DATA_CDN_QUALIFIER=root
+ENV REACT_APP_ENVIRONMENT=prod
+ENV REACT_APP_AUTH0_DOMAIN=dev-ayh3larsl13mgs5l.us.auth0.com
+ENV REACT_APP_AUTH0_CLIENT_ID=RHtxpwJbOvGPUdQ341BEUy967VD7hkVn
+ENV REACT_APP_AUTH0_AUD=backend
+ENV REACT_APP_CHARGEBEE_SITE=disabled
+ENV REACT_APP_AMPLITUDE_KEY=disabled
+ENV REACT_APP_POSTHOG_KEY=disabled
+ENV REACT_APP_EXTENSION_ID=
+ENV NODE_ENV=production
+RUN npx webpack
+
+CMD ["cp", "-r", "build/.", "/output/"]

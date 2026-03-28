@@ -1,0 +1,5 @@
+.env
+.env.coolify
+*.backup
+*.sql
+*.tar.gz

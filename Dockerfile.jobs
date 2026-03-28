@@ -1,0 +1,50 @@
+# ==============================================================================
+# Fable Jobs Service - Self-Hosted
+# Patches: Make AI/TTS env vars optional (don't exit if missing)
+# ==============================================================================
+
+FROM node:18.16.1 AS base
+
+WORKDIR /usr/sqs_jobs
+
+COPY package.json ./
+# Fix: Remove private GitHub dep (openai-realtime-api-beta is a private fork, only used for realtime audio relay)
+RUN node -e " \
+  const p = JSON.parse(require('fs').readFileSync('package.json','utf8')); \
+  delete p.dependencies['@openai/realtime-api-beta']; \
+  require('fs').writeFileSync('package.json', JSON.stringify(p, null, 2));"
+RUN npm install
+COPY . .
+# Stub out the rt-relay import so TypeScript doesn't fail on missing module
+RUN echo 'export default class RealtimeRelay { constructor(s: any) {} close() {} }' > src/rt-relay.ts
+
+FROM base as builder
+WORKDIR /usr/sqs_jobs
+
+# Patch: Make non-essential env vars optional instead of process.exit(1)
+RUN sed -i "s/process.exit(1)/console.warn('WARNING: Some env vars missing but continuing anyway')/" src/index.ts
+
+# Patch: Make PostgreSQL SSL optional (self-hosted doesn't use SSL for local PG)
+RUN sed -i 's/ssl: {/ssl: process.env.APP_ENV === "prod-aws" ? {/' src/db.ts && \
+    sed -i 's/rejectUnauthorized: false,/rejectUnauthorized: false,/' src/db.ts && \
+    sed -i '/rejectUnauthorized: false,/a\  } : false,' src/db.ts
+
+# Fix the double closing brace from sed
+RUN sed -i '/^  } : false,$/{ n; /^  },$/d; }' src/db.ts || true
+
+# Patch: Fix TypeScript strict null errors in mics.ts (slack webhook url can be undefined)
+RUN sed -i "s/const slackWebhookUrl = process.env.SLACK_WEBHOOK_URL;/const slackWebhookUrl = process.env.SLACK_WEBHOOK_URL || '';/" src/processors/mics.ts && \
+    sed -i "s/const SMART_LEAD_API_KEY = process.env.SMART_LEAD_API_KEY;/const SMART_LEAD_API_KEY = process.env.SMART_LEAD_API_KEY || '';/" src/processors/mics.ts
+
+# Build with TypeScript
+RUN npm run tscv
+RUN npm run gen
+RUN npm run build
+
+FROM node:18-alpine3.18
+RUN apk add graphicsmagick
+WORKDIR /usr/sqs_jobs
+COPY --from=builder /usr/sqs_jobs ./
+
+EXPOSE 8081
+ENTRYPOINT ["yarn","start"]
